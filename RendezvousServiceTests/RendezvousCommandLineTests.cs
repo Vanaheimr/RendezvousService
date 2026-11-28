@@ -61,6 +61,27 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
 
         #endregion
 
+        #region (private) BindSSH(Args)
+
+        /// <summary>
+        /// Bind the command line to the configuration of the command line over SSH.
+        /// </summary>
+        private static SSHOptions BindSSH(String[] Args)
+        {
+
+            var configuration = new ConfigurationBuilder().
+                                    AddRendezvousCommandLine(Args).
+                                    Build();
+
+            var options = new SSHOptions();
+            configuration.GetSection(SSHOptions.SectionName).Bind(options);
+
+            return options;
+
+        }
+
+        #endregion
+
 
         [Test]
         public void EverySwitchSetsItsSetting()
@@ -74,10 +95,13 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
                 "--max-port",            "30000",
                 "--rendezvous-timeout",  "00:03:00",
                 "--idle-timeout",        "00:07:00",
-                "--profile",             "Bulk"
+                "--profile",             "Bulk",
+                "--ssh-address",         "10.0.0.3",
+                "--ssh-port",            "2222"
             ];
 
             var options = Bind(args);
+            var ssh     = BindSSH(args);
 
             Assert.Multiple(() => {
 
@@ -92,6 +116,8 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
                 Assert.That(options.RendezvousTimeout,  Is.EqualTo(TimeSpan.FromMinutes(3)));
                 Assert.That(options.IdleTimeout,        Is.EqualTo(TimeSpan.FromMinutes(7)));
                 Assert.That(options.DefaultProfile,     Is.EqualTo(TransferProfile.Bulk));
+                Assert.That(ssh.Address,                Is.EqualTo("10.0.0.3"));
+                Assert.That(ssh.Port,                   Is.EqualTo(IPPort.Parse( 2222)));
 
             });
 

@@ -1,0 +1,4 @@
+# systemd reads a unit as it is, and bash a script: a carriage return would
+# end up in every value and every command.
+*.service  text eol=lf
+*.sh       text eol=lf

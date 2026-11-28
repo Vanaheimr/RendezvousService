@@ -51,13 +51,17 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
             var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
 
             // Nothing may listen on a fixed TCP port, nor on any other interface.
-            // A test overrides these with a source of its own, added later.
+            // A test overrides these with a source of its own, added later. No
+            // SSH either, unless a test asks for it: it would make a host key
+            // in the state directory next to the tests.
             builder.Configuration.AddInMemoryCollection(
                                       [
                                           new ("Rendezvous:ControlAddress",   "127.0.0.1"),
                                           new ("Rendezvous:ControlPort",      "0"),
                                           new ("Rendezvous:DataAddress",      "127.0.0.1"),
-                                          new ("Rendezvous:AutoMaintenance",  "false")
+                                          new ("Rendezvous:AutoMaintenance",  "false"),
+                                          new ("SSH:Enabled",                 "false"),
+                                          new ("SSH:Port",                    "0")
                                       ]
                                   ).
                                   AddInMemoryCollection(

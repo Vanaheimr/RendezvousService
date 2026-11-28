@@ -5,8 +5,9 @@
 
 Two badges, and the difference between them is which libraries they build
 against. **CI** gates every push on the revisions `libs/` pins - what a fresh
-`git clone --recurse-submodules` produces - on Windows and Debian 13: **25 of
-25, nothing skipped**, on both. **Nightly** runs the same tests on the same two
+`git clone --recurse-submodules` produces - on Windows and Debian 13: **44 of
+44, nothing skipped**, on both - and runs the shipped systemd unit under a real
+systemd. **Nightly** runs the same tests on the same two
 platforms with Hermod and Styx moved to master, because a push to either does
 not touch this repository and the pins keep the gate green through any amount
 of movement underneath. Red there and green here means a library changed in a
@@ -22,7 +23,7 @@ It comes in two parts:
 | | |
 |---|---|
 | **`Hermod/Rendezvous`** | The library, within the [Hermod](https://github.com/Vanaheimr/Hermod) submodule: everything needed to open, relay and close rendezvous, *including* the TCP control endpoint. No hosting, no dependency injection, no configuration binder. |
-| **`RendezvousService`** | This repository: the generic host, the configuration binding, and about ten lines tying the control endpoint into the host life cycle. |
+| **`RendezvousService`** | This repository: the generic host, the configuration binding, the control endpoint in the host life cycle, a command line at the console and over SSH, and what systemd is told. |
 
 So the whole service is one way to use the library, not the only one - see
 [The C# API](#the-c-api) below.
@@ -501,10 +502,10 @@ dotnet run --project RendezvousService -- --control-port 8500 --idle-timeout 00:
 ```
 
 Command line switches: `--control-address`, `--control-port`, `--data-address`,
-`--min-port`, `--max-port`, `--rendezvous-timeout`, `--idle-timeout`, `--profile`.
-Everything else is configured in `appsettings.json` (section `Rendezvous`), via
-`Rendezvous__*` environment variables, or in its long form on the command line,
-e.g. `--Rendezvous:MaxSessions 42`.
+`--min-port`, `--max-port`, `--rendezvous-timeout`, `--idle-timeout`, `--profile`,
+`--ssh-address`, `--ssh-port`. Everything else is configured in `appsettings.json`
+(sections `Rendezvous` and `SSH`), via `Rendezvous__*` and `SSH__*` environment
+variables, or in its long form on the command line, e.g. `--Rendezvous:MaxSessions 42`.
 
 `appsettings.json` is read from next to the binary, whatever the working
 directory: a systemd unit needs no `WorkingDirectory` for it, and `dotnet run
@@ -524,13 +525,123 @@ service starts, so it is the line to quote in a bug report. The same
 imports the one above it.
 
 The control endpoint speaks signed CBOR, so it can not be driven from a shell -
-open the rendezvous with `RendezvousControlClient` (see [The control
-client](#the-control-client)). The *data* ports are plain TCP, so `telnet` and
-`netcat` are all it takes to meet on them:
+programs open rendezvous with `RendezvousControlClient` (see [The control
+client](#the-control-client)), and people at [the command line](#the-command-line).
+The *data* ports are plain TCP, so `telnet` and `netcat` are all it takes to
+meet on them:
 
 ```bash
 nc 127.0.0.1 20000
 ```
+
+## The command line
+
+The service has a command line - Styx's, as every *CLI program has: Tab
+completes commands and their arguments, Up and Down go through the history,
+and the log scrolls past above the line being typed without breaking it.
+
+```
+rendezvous> connect ? ? Interactive "maintenance of CP001"
+Opened: TCP/[41233, 41234] Interactive, Pending, 0 client(s), 0 B, open for 0s, idle for 0s: maintenance of CP001
+rendezvous> sessions
+1 rendezvous open:
+  TCP/[41233, 41234] Interactive, Established, 2 client(s), 1.2 KiB, open for 3m 12s, idle for 4s: maintenance of CP001
+rendezvous> disconnect 41233
+Closed: TCP/[41233, 41234]
+```
+
+| Command | |
+|---|---|
+| `sessions` | Every rendezvous open now: ports, profile, state, clients, bytes, age, who opened it |
+| `connect <port\|?> <port\|?> [...] [profile] [Echo] ["description"]` | Open a rendezvous - `?` for any free port |
+| `disconnect <port> [...]` | Close the rendezvous holding the port(s), whoever opened it |
+| `keys` | The control keys: id, type, administrator or not, until when valid |
+| `who` | Whoever is at a command line now, at the console or over SSH |
+| `status` | What the service was built from, where it listens, limits and timeouts |
+| `help`, `history`, `quit` | Styx's own |
+
+`connect` and `disconnect` are turned into the very command text the control
+protocol carries and parsed by its parser, so the command line accepts what the
+protocol accepts and refuses in its words. They ask the `RendezvousManager` as
+a trusted caller: whoever can type here has the process, or a key SSH lets in.
+
+**At the console** - in Visual Studio, in a terminal, in `screen` - the command
+line is simply there. `quit`, Ctrl+D and Ctrl+C stop the service. Where nobody
+can type - started by systemd, from a script, with its output in a pipe or a
+file - there is none: `Console.ReadKey` would throw, and the prompt is drawn by
+moving a cursor that is not there. The service then says so and runs on:
+
+```
+info: Rendezvous[0]
+      No terminal here, so no command line at the console: it is served over SSH alone.
+```
+
+**Over SSH** the same command line is served on `127.0.0.1:28500` - twenty
+thousand above the control port, as with the other *CLI programs - wherever the
+service runs:
+
+```bash
+ssh -p 28500 achim@127.0.0.1
+```
+
+Nothing else is served there: no shell of the machine, no exec, no files, no
+tunnels. `quit` and Ctrl+D leave the session, and the service keeps running.
+Signing in takes one of the keys in `SSH:AuthorizedKeys` - `authorized_keys`
+lines - or in `SSH:AuthorizedKeysFile`, and no password ever. Without any key
+the server still listens and says in the log that nobody can sign in yet. The
+login name is what `who` and the history call the session; every login keeps
+a history of its own.
+
+The host key is made at the first start and kept in the state directory
+(`state/` next to the binary, or `STATE_DIRECTORY` under systemd) - readable by
+the service alone, 0600 on Unix - next to the histories. A host key that is there but can not be read fails the
+start: a new one would be a new identity, which every client rightly takes for
+an impostor.
+
+## As a systemd service
+
+[`deploy/rendezvous.service`](deploy/rendezvous.service) is a unit to start from:
+
+```bash
+dotnet publish RendezvousService --configuration Release --output /opt/rendezvous
+sudo cp deploy/rendezvous.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now rendezvous
+journalctl -u rendezvous -f
+```
+
+What the service tells systemd, through `Microsoft.Extensions.Hosting.Systemd`:
+
+- **`READY=1`** once the control endpoint and the SSH server listen
+  (`Type=notify`) - so `systemctl start`, and every unit ordered after this one,
+  waits for that rather than merely for the process.
+- **`STOPPING=1`** when it begins to stop; SIGTERM closes every rendezvous and
+  ends with exit code 0.
+- **The console log in the journal's format**, with its severity:
+  `journalctl -u rendezvous -p warning` shows what matters.
+
+What the unit says back:
+
+- **`Restart=on-failure`**, but **`RestartPreventExitStatus=1`**: exit code 1
+  is a configuration the service refused, or a port somebody else holds, and
+  starting again changes neither. The unit stays failed, with the reason in the
+  journal at priority `crit`.
+- **`StateDirectory=rendezvous`** keeps the SSH host key and the histories
+  across restarts, in a directory that is the service's alone.
+- **Hardening**: `DynamicUser=yes`, `ProtectSystem=strict`, `ProtectHome=yes`,
+  `PrivateTmp=yes`, no capabilities, `RestrictAddressFamilies` and more. Not
+  `MemoryDenyWriteExecute`, which the .NET JIT can not work with. A port below
+  1024 needs `AmbientCapabilities=CAP_NET_BIND_SERVICE`.
+- **`LimitNOFILE=65536`**: every rendezvous holds listeners and connections.
+
+Settings go into `appsettings.json` next to the binary, or into `Environment=`
+lines of the unit - `Environment="SSH__AuthorizedKeys__0=ssh-ed25519 AAAA... you@laptop"`
+puts your key in. Anywhere but under systemd none of this does anything: the
+integration only acts when the process is a systemd service.
+
+Under systemd there is no command line at the console, only over SSH. To keep
+the console's, run the service in `screen` instead - it has one there, and no
+restart, no journal and no sandbox.
 
 ## Configuration
 
@@ -555,6 +666,17 @@ nc 127.0.0.1 20000
 | `DefaultProfile` | `Balanced` | Transfer profile for commands without one |
 | `Profiles.*` | see above | Buffer sizes and TCP parameters per profile |
 
+The section `SSH` is the application's own, for [the command line](#the-command-line):
+
+| Setting | Default | Description |
+|---|---|---|
+| `Enabled` | `true` | Whether the command line is served over SSH at all |
+| `Address` | `127.0.0.1` | Interface of the SSH server - the command line can close every rendezvous |
+| `Port` | `28500` | TCP port of the SSH server, `0` picks a free port |
+| `HostKeyFile` | `ssh_host_ed25519_key` in the state directory | The private host key, made there at the first start |
+| `AuthorizedKeys` | empty | The keys that may sign in, one `authorized_keys` line each |
+| `AuthorizedKeysFile` | none | An `authorized_keys` file whose keys may sign in as well |
+
 An invalid configuration ends the service before it starts, with exit code 1
 and one log line per problem, and without a stack trace:
 
@@ -567,8 +689,9 @@ crit: Rendezvous[0]
 
 Every value the validator rejects is listed at once. A value that can not even
 be read - a port of `70000`, a timeout of `soon` - stops the binder at that
-value, so that one is reported alone. A control port that is already taken
-ends the service with exit code 1 as well, after the host logged why.
+value, so that one is reported alone. A control port or SSH port that is
+already taken ends the service with exit code 1 as well, after the host logged
+why.
 
 ## Source layout
 
@@ -585,22 +708,29 @@ libs/Hermod/HermodTests/Rendezvous/   its tests (submodule)
 
 RendezvousService/                 the application, namespace ...Rendezvous.Service
   Hosting/                         ControlServerService (IHostedService, ten lines),
+                                   SSHCommandLineService (the command line over SSH),
                                    RendezvousServiceCollectionExtensions (AddRendezvousService)
-  Configuration/                   RendezvousOptionsValidator (IValidateOptions),
+  Configuration/                   RendezvousOptionsValidator, SSHOptions, SSHOptionsValidator,
                                    RendezvousCommandLine (the command line switches)
+  CommandLine/                     RendezvousCLI (Styx's CLI), LocalConsole, SharedConsole
+                                   (the log and the prompt on one screen), CommandLineSessions
+    Commands/                      sessions, connect, disconnect, keys, who, status
+  StateDirectory.cs                where the host key and the histories are kept
   BuildProvenance.cs               the commits stamped into the three assemblies
-  Program.cs                       the generic host, built from the two above
+  Program.cs                       the generic host, built from the ones above
 
 RendezvousServiceTests/            tests for the application, none for the library
 
+deploy/rendezvous.service          the systemd unit
 Directory.Build.props              stamps repository and commit into every assembly
 .github/workflows/                 ci.yml (the pinned submodules), nightly.yml (master)
+.github/scripts/                   runs-under-systemd.sh (the unit under a real systemd)
 ```
 
 `Program.cs` holds no logic of its own beyond how the process ends when it can
-not start: the command line switches and every registration live in
-`RendezvousCommandLine` and `AddRendezvousService`, so that the tests compose
-and start the very same host.
+not start, and whether there is a command line at its console: the command
+line switches and every registration live in `RendezvousCommandLine` and
+`AddRendezvousService`, so that the tests compose and start the very same host.
 
 Everything that binds to a framework - `IHostedService`, `IOptions`,
 `IValidateOptions`, the configuration binder - lives in the application. The
@@ -619,22 +749,48 @@ dotnet test libs/Hermod/HermodTests/HermodTests.csproj --filter "FullyQualifiedN
 dotnet test RendezvousServiceTests/RendezvousServiceTests.csproj
 ```
 
-189 NUnit tests for the library, 25 for the application: the hosted service, the
-options validator, the configuration binding, the command line switches, the
+189 NUnit tests for the library, 44 for the application: the hosted service, the
+options validators, the configuration binding, the command line switches, the
 host composed by `AddRendezvousService` - started, stopped, refusing an invalid
-configuration, and handing the configuration on to the `RendezvousManager` - and
+configuration, and handing the configuration on to the `RendezvousManager` -
 two for the build stamp: every assembly must name the commit of its own
-repository, not of the one it was built in.
+repository, not of the one it was built in - and the command line.
 
-Four of them start the service as a process of its own, from a foreign working
-directory: one to prove it still finds its `appsettings.json`, and three that
-must see it end with exit code 1 rather than as a crash - on a value that can
-not be read and on several values the validator rejects (all of them reported,
-neither with a stack trace), and on a control port that is already taken.
+The command line's commands are typed at a terminal that goes nowhere, and
+must do what they say to the rendezvous; Tab must complete commands and the
+ports of `disconnect`, and no login's history may climb out of its directory.
+Over SSH a real SSH client signs in to the host Program.cs composes: it gets the
+command line, `quit` leaves the service running, a key that is not authorized
+is not let in, a session without a terminal is told why, and the host key is
+the same after a restart.
+
+Six of them start the service as a process of its own, from a foreign working
+directory: one to prove it still finds its `appsettings.json`; three that must
+see it end with exit code 1 rather than as a crash - on a value that can not be
+read and on several values the validator rejects (all of them reported, neither
+with a stack trace), and on a control port that is already taken; one with its
+output in a pipe, which must have no command line at its console and say that
+it is served over SSH alone; and one that plays systemd - on Linux it binds the
+notification socket and sends the SIGTERM, and `READY=1` must come once the
+control port listens and `STOPPING=1` before it ends with exit code 0. On
+Windows, where there is no systemd, the same test proves that setting
+`NOTIFY_SOCKET` changes nothing, rather than being skipped.
 
 The application tests run in CI on Windows and Debian 13, against the pinned
 submodules on every push and against their master every night (see the badges
-at the top). The library tests run in Hermod's CI and nightly.
+at the top). The library tests run in Hermod's CI and nightly. A third job of
+CI installs `deploy/rendezvous.service` on an Ubuntu runner, whose PID 1 is
+systemd, and runs it as shipped
+([`runs-under-systemd.sh`](.github/scripts/runs-under-systemd.sh)): `systemctl
+start` returns with both ports listening, OpenSSH signs in to the command line,
+the host key survives a restart, a stop is not a failure, and a refused
+configuration fails the unit without a restart, with the reason in the journal
+at priority `crit`.
+
+The command line at the console itself needs a terminal, which no test has. It
+was driven by hand through a pseudo-terminal (`script` on Debian 13): Tab, a log
+entry above a half-typed line, `quit`, and Ctrl+C on a half-typed line, both
+ending with exit code 0.
 
 The library tests cover the command parser (including all of its error cases), the
 configuration validation, the transfer profiles, real TCP relaying in both

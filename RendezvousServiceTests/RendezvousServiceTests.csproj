@@ -33,7 +33,8 @@
          only covers what the application adds: the hosted service, the
          IValidateOptions adapter, the command line switches, the
          composition of the host, how the process ends when it can not
-         start, and the build stamp. -->
+         start, what systemd is told, the command line at the console and
+         over SSH, and the build stamp. -->
     <ProjectReference Include="..\RendezvousService\RendezvousService.csproj" />
   </ItemGroup>
 

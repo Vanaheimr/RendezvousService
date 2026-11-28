@@ -54,7 +54,9 @@ namespace org.GraphDefined.Vanaheimr.Rendezvous.Service
                   { "--max-port",            $"{RendezvousOptions.SectionName}:{nameof(RendezvousOptions.MaxDataPort)}"        },
                   { "--rendezvous-timeout",  $"{RendezvousOptions.SectionName}:{nameof(RendezvousOptions.RendezvousTimeout)}"  },
                   { "--idle-timeout",        $"{RendezvousOptions.SectionName}:{nameof(RendezvousOptions.IdleTimeout)}"        },
-                  { "--profile",             $"{RendezvousOptions.SectionName}:{nameof(RendezvousOptions.DefaultProfile)}"     }
+                  { "--profile",             $"{RendezvousOptions.SectionName}:{nameof(RendezvousOptions.DefaultProfile)}"     },
+                  { "--ssh-address",         $"{SSHOptions.SectionName}:{nameof(SSHOptions.Address)}"                          },
+                  { "--ssh-port",            $"{SSHOptions.SectionName}:{nameof(SSHOptions.Port)}"                             }
               }.AsReadOnly();
 
         #endregion

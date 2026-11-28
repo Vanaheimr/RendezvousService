@@ -20,6 +20,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 
 using org.GraphDefined.Vanaheimr.Rendezvous.Service;
 
@@ -152,6 +153,65 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
 
         #endregion
 
+        #region (private) ReceiveAsync(Socket, Timeout)
+
+        /// <summary>
+        /// The next datagram on the given socket, or null when none came in time.
+        /// </summary>
+        /// <param name="Socket">A bound datagram socket.</param>
+        /// <param name="Timeout">How long to wait for it.</param>
+        private static async Task<String?> ReceiveAsync(Socket    Socket,
+                                                        TimeSpan  Timeout)
+        {
+
+            var buffer = new Byte[4096];
+
+            using var timeout = new CancellationTokenSource(Timeout);
+
+            try
+            {
+                var length = await Socket.ReceiveAsync(buffer, SocketFlags.None, timeout.Token);
+                return Encoding.UTF8.GetString(buffer, 0, length);
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
+            }
+
+        }
+
+        #endregion
+
+        #region (private) ReadUntilAsync(Output, Text)
+
+        /// <summary>
+        /// Read the console log of the service until a line contains the given
+        /// text, and return every line read so far.
+        /// </summary>
+        /// <param name="Output">The standard output of the service.</param>
+        /// <param name="Text">The text to wait for.</param>
+        private static async Task<(Boolean Found, List<String> Lines)> ReadUntilAsync(StreamReader  Output,
+                                                                                    String        Text)
+        {
+
+            var lines = new List<String>();
+
+            while (await Output.ReadLineAsync() is String line)
+            {
+
+                lines.Add(line);
+
+                if (line.Contains(Text, StringComparison.Ordinal))
+                    return (true, lines);
+
+            }
+
+            return (false, lines);
+
+        }
+
+        #endregion
+
         #region (private) Normalize(Path)
 
         /// <summary>
@@ -188,6 +248,7 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
                                   [
                                       Application,
                                       "--control-port",                                  "0",
+                                      "--SSH:Enabled",                                   "false",
                                       "--Logging:LogLevel:Microsoft.Hosting.Lifetime",   "Information"
                                   ]
                               ) {
@@ -292,6 +353,252 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
             });
 
         }
+
+        [Test]
+        public async Task WithoutATerminalTheCommandLineIsServedOverSSHAlone()
+        {
+
+            // As under systemd, in a script or in CI: the output goes into a
+            // pipe, so there is no cursor to draw a prompt with, and nobody to
+            // type at it. The service must not try - Console.ReadKey would throw -
+            // and must say where the command line is instead.
+            var state     = Path.Combine(Path.GetTempPath(), $"rendezvous-state-{Guid.NewGuid():N}");
+
+            var startInfo = new ProcessStartInfo(
+                                DotNet,
+                                [
+                                    Application,
+                                    "--control-port",    "0",
+                                    "--ssh-port",        "0",
+                                    "--SSH:HostKeyFile", Path.Combine(state, "ssh_host_ed25519_key")
+                                ]
+                            ) {
+                                WorkingDirectory        = Path.GetTempPath(),
+                                RedirectStandardInput   = true,
+                                RedirectStandardOutput  = true,
+                                UseShellExecute         = false
+                            };
+
+            using var process = Process.Start(startInfo)
+                                    ?? throw new InvalidOperationException("The service could not be started!");
+
+            try
+            {
+
+                var (found, lines) = await ReadUntilAsync(process.StandardOutput, "No terminal here").
+                                               WaitAsync(TimeSpan.FromSeconds(30));
+
+                var log = String.Join(Environment.NewLine, lines);
+
+                Assert.Multiple(() => {
+                    Assert.That(found,           Is.True,
+                                $"The service must say that there is no command line at its console:{Environment.NewLine}{log}");
+                    Assert.That(lines[^1],       Does.Contain("served over SSH alone"),
+                                                 log);
+                    Assert.That(lines,           Has.Some.Contains("The command line is served over SSH on"),
+                                                 log);
+                    Assert.That(process.HasExited, Is.False,
+                                "Without a terminal the service runs on; it does not end when its input does.");
+                });
+
+            }
+            finally
+            {
+
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+
+                if (Directory.Exists(state))
+                    Directory.Delete(state, recursive: true);
+
+            }
+
+        }
+
+        [Test]
+        public async Task SystemdIsToldWhenTheServiceIsReadyAndWhenItStops()
+        {
+
+            // One test for both platforms, rather than one per platform that the
+            // other one skips: CI requires every test to have passed, and a skip
+            // is exactly what it must not get used to. So each platform proves
+            // what is true of it.
+            if (OperatingSystem.IsLinux())
+                await SystemdIsToldOnLinux();
+
+            else
+                await NothingChangesWithoutSystemd();
+
+        }
+
+        #region (private) SystemdIsToldOnLinux()
+
+        /// <summary>
+        /// The test plays systemd: it binds the datagram socket systemd would hand
+        /// over in NOTIFY_SOCKET, and sends the SIGTERM 'systemctl stop' would.
+        /// </summary>
+        private static async Task SystemdIsToldOnLinux()
+        {
+
+            var socketPath  = Path.Combine(Path.GetTempPath(), $"rendezvous-{Guid.NewGuid():N}.notify");
+
+            using var notify = new Socket(AddressFamily.Unix, SocketType.Dgram, ProtocolType.Unspecified);
+            notify.Bind(new UnixDomainSocketEndPoint(socketPath));
+
+            // A port that was free a moment ago: READY=1 must mean that this very
+            // port listens, so the test has to know it beforehand.
+            var probe       = new TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            var controlPort = ((IPEndPoint) probe.LocalEndpoint).Port;
+            probe.Stop();
+
+            var startInfo   = new ProcessStartInfo(DotNet, [ Application, "--control-port", controlPort.ToString(), "--SSH:Enabled", "false" ]) {
+                                  WorkingDirectory        = Path.GetTempPath(),
+                                  RedirectStandardOutput  = true,
+                                  RedirectStandardError   = true,
+                                  UseShellExecute         = false
+                              };
+
+            startInfo.Environment["NOTIFY_SOCKET"] = socketPath;
+
+            using var process = Process.Start(startInfo)
+                                    ?? throw new InvalidOperationException("The service could not be started!");
+
+            var standardOutput  = process.StandardOutput.ReadToEndAsync();
+            var standardError   = process.StandardError. ReadToEndAsync();
+
+            String?  ready          = null;
+            Boolean  listensOnReady = false;
+            String?  stopping       = null;
+            Boolean  exited         = false;
+
+            try
+            {
+
+                ready = await ReceiveAsync(notify, TimeSpan.FromSeconds(30));
+
+                if (ready is not null)
+                {
+
+                    try
+                    {
+                        using var control = new TcpClient();
+                        await control.ConnectAsync(IPAddress.Loopback, controlPort);
+                        listensOnReady = true;
+                    }
+                    catch (SocketException)
+                    { }
+
+                    // What 'systemctl stop' sends. There is no API for a signal to
+                    // another process, and a bare debian:13 has no procps, but
+                    // every shell has kill as a builtin.
+                    using (var kill = Process.Start("/bin/sh", [ "-c", $"kill -TERM {process.Id}" ]))
+                        await kill!.WaitForExitAsync();
+
+                    stopping = await ReceiveAsync(notify, TimeSpan.FromSeconds(30));
+
+                }
+
+                try
+                {
+                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+                    exited = true;
+                }
+                catch (TimeoutException)
+                { }
+
+            }
+            finally
+            {
+
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    await process.WaitForExitAsync();
+                }
+
+                File.Delete(socketPath);
+
+            }
+
+            var output = await standardOutput + await standardError;
+
+            // On its own: without READY=1 nothing after it was even tried, and
+            // its failures would only repeat this one.
+            Assert.That(ready, Is.EqualTo("READY=1"),
+                        $"systemd must be told when the service is ready:{Environment.NewLine}{output}");
+
+            Assert.Multiple(() => {
+                Assert.That(listensOnReady,  Is.True,
+                            "READY=1 must not come before the control endpoint listens: a unit ordered after this one would start against a port that refuses it.");
+                Assert.That(stopping,        Is.EqualTo("STOPPING=1"),
+                            $"systemd must be told when the service begins to stop:{Environment.NewLine}{output}");
+                Assert.That(exited,          Is.True,
+                            $"The service must end after SIGTERM:{Environment.NewLine}{output}");
+                Assert.That(process.ExitCode, Is.EqualTo(0),
+                            $"A stop is not a failure, or systemd would report the unit as failed:{Environment.NewLine}{output}");
+            });
+
+        }
+
+        #endregion
+
+        #region (private) NothingChangesWithoutSystemd()
+
+        /// <summary>
+        /// Where there is no systemd, the integration must not change a thing, not
+        /// even when NOTIFY_SOCKET happens to be set: the service starts, and its
+        /// console log keeps its format instead of switching to the journal's.
+        /// </summary>
+        private static async Task NothingChangesWithoutSystemd()
+        {
+
+            var startInfo = new ProcessStartInfo(
+                                DotNet,
+                                [
+                                    Application,
+                                    "--control-port",                                  "0",
+                                    "--SSH:Enabled",                                   "false",
+                                    "--Logging:LogLevel:Microsoft.Hosting.Lifetime",   "Information"
+                                ]
+                            ) {
+                                WorkingDirectory        = Path.GetTempPath(),
+                                RedirectStandardOutput  = true,
+                                UseShellExecute         = false
+                            };
+
+            startInfo.Environment["NOTIFY_SOCKET"] = Path.Combine(Path.GetTempPath(), "there-is-no-systemd-here.notify");
+
+            using var process = Process.Start(startInfo)
+                                    ?? throw new InvalidOperationException("The service could not be started!");
+
+            try
+            {
+
+                var (started, lines) = await ReadUntilAsync(process.StandardOutput, "Application started").
+                                                 WaitAsync(TimeSpan.FromSeconds(30));
+
+                var log = String.Join(Environment.NewLine, lines);
+
+                Assert.Multiple(() => {
+                    Assert.That(started,  Is.True,
+                                $"The service must start as it always does:{Environment.NewLine}{log}");
+                    Assert.That(lines,    Has.Some.StartsWith("info: "),
+                                $"The console log must keep its own format:{Environment.NewLine}{log}");
+                    Assert.That(lines,    Has.None.Match("^<[0-7]>"),
+                                $"The console log must not switch to the journal's format:{Environment.NewLine}{log}");
+                });
+
+            }
+            finally
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
+
+        }
+
+        #endregion
 
     }
 

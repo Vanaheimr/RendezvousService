@@ -1,0 +1,77 @@
+# RendezvousService as a systemd service.
+#
+#   dotnet publish RendezvousService --configuration Release --output /opt/rendezvous
+#   cp deploy/rendezvous.service /etc/systemd/system/
+#   systemctl daemon-reload
+#   systemctl enable --now rendezvous
+#   journalctl -u rendezvous -f
+#   ssh -p 28500 you@127.0.0.1           (the command line, see SSH below)
+#
+# Settings go into appsettings.json next to the binary, or into Environment=
+# lines below in their long form (Rendezvous__ControlPort=8500), which win.
+#
+# There is no command line at the console here - systemd gives the service no
+# terminal - only the one over SSH. It lets in the keys in SSH:AuthorizedKeys;
+# put yours there, e.g. with
+#   Environment="SSH__AuthorizedKeys__0=ssh-ed25519 AAAA... you@laptop"
+
+[Unit]
+Description=Vanaheimr RendezvousService
+Documentation=https://github.com/Vanaheimr/RendezvousService
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# The service says READY=1 once its control endpoint listens, so a unit ordered
+# after this one - and 'systemctl start' itself - waits for that, not merely
+# for the process to exist.
+Type=notify
+ExecStart=/opt/rendezvous/org.GraphDefined.Vanaheimr.RendezvousService
+
+# A crash is restarted. Exit code 1 is not: it is a configuration the service
+# refused, or a control port somebody else holds, and starting again changes
+# neither - the unit stays failed, with the reason in the journal.
+Restart=on-failure
+RestartSec=5s
+RestartPreventExitStatus=1
+
+# SIGTERM, then this long for the rendezvous to be closed before SIGKILL.
+TimeoutStopSec=30s
+
+# Every rendezvous holds listeners and connections of its own.
+LimitNOFILE=65536
+
+# What outlives a restart - the SSH host key, and the history of each login -
+# lives in /var/lib/rendezvous, which systemd makes for the service alone and
+# hands over in STATE_DIRECTORY. A new host key at every start would be a new
+# identity each time, which every SSH client rightly takes for an impostor.
+StateDirectory=rendezvous
+StateDirectoryMode=0700
+
+# Hardening. Apart from the state directory the service writes nothing to
+# disk, and binds no port below 1024 with the shipped appsettings.json. A
+# MinDataPort, ControlPort or SSH:Port below 1024 needs
+# AmbientCapabilities=CAP_NET_BIND_SERVICE as well.
+#
+# Not MemoryDenyWriteExecute=yes: the .NET JIT writes the code it then runs.
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# AF_UNIX for the notification socket and the journal, AF_NETLINK for .NET
+# asking the kernel about network interfaces.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+# Environment=Rendezvous__ControlPort=8500
+
+[Install]
+WantedBy=multi-user.target

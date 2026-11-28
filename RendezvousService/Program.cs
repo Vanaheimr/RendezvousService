@@ -45,6 +45,16 @@ var builder  = Host.CreateApplicationBuilder(
 builder.Configuration.AddRendezvousCommandLine(args);
 builder.Services.     AddRendezvousService    (builder.Configuration);
 
+// Where somebody can type at it - Visual Studio, a terminal, screen - the
+// service has a command line at its console, and the console log goes through
+// it so that an entry never lands in the middle of a half-typed command. Under
+// systemd, or with no terminal at all, there is none: the console log stays as
+// it is, and the command line is served over SSH alone.
+var console = LocalConsole.IsAvailable ? new SharedConsole() : null;
+
+if (console is not null)
+    builder.Logging.ShareConsoleWith(console);
+
 // 'using' because the console logger writes from a queue of its own, on a
 // background thread: a process that ends on a bad configuration below must
 // flush it first, or the one line saying what was wrong can be lost. Disposing
@@ -74,10 +84,12 @@ logger.LogInformation("Built from {BuiltFrom}.",
 // exception and a stack trace nobody needs. The try holds this one read and
 // nothing else, so that is all an InvalidOperationException here can be about.
 RendezvousOptions options;
+SSHOptions        ssh;
 
 try
 {
     options = host.Services.GetRequiredService<IOptions<RendezvousOptions>>().Value;
+    ssh     = host.Services.GetRequiredService<IOptions<SSHOptions>>().       Value;
 }
 catch (OptionsValidationException e)
 {
@@ -137,6 +149,15 @@ catch (Exception)
 {
     return 1;
 }
+
+if (console is not null)
+    await LocalConsole.RunAsync(host, console);
+
+else
+    logger.LogInformation("No terminal here, so no command line at the console: {Where}",
+                          ssh.Enabled
+                              ? "it is served over SSH alone."
+                              : $"and none over SSH either ({SSHOptions.SectionName}:{nameof(SSHOptions.Enabled)} is false).");
 
 await host.WaitForShutdownAsync();
 

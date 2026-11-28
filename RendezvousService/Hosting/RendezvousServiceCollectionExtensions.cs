@@ -19,6 +19,7 @@
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -42,10 +43,11 @@ namespace org.GraphDefined.Vanaheimr.Rendezvous.Service
 
         /// <summary>
         /// Register everything the rendezvous service consists of: its configuration,
-        /// validated during startup, the rendezvous manager, and the hosted control endpoint.
+        /// validated during startup, the rendezvous manager, the hosted control
+        /// endpoint, the command line over SSH, and what systemd is told.
         /// </summary>
         /// <param name="Services">A service collection.</param>
-        /// <param name="Configuration">The configuration holding the section 'Rendezvous'.</param>
+        /// <param name="Configuration">The configuration holding the sections 'Rendezvous' and 'SSH'.</param>
         public static IServiceCollection AddRendezvousService(this IServiceCollection  Services,
                                                               IConfiguration           Configuration)
         {
@@ -67,7 +69,32 @@ namespace org.GraphDefined.Vanaheimr.Rendezvous.Service
                                                          serviceProvider.GetRequiredService<ILoggerFactory>()
                                                      ));
 
-            Services.AddHostedService<ControlServerService>();
+            // Once, as itself and as a hosted service: the command line asks it
+            // where it really listens.
+            Services.AddSingleton<ControlServerService>();
+            Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<ControlServerService>());
+
+            // The command line over SSH, after the control endpoint: hosted
+            // services start in the order they were added, so READY=1 below comes
+            // once both listen. The command line at the console is Program.cs's,
+            // as it needs a terminal and a started host.
+            Services.AddSingleton<IValidateOptions<SSHOptions>, SSHOptionsValidator>();
+
+            Services.AddOptions<SSHOptions>().
+                     Bind(Configuration.GetSection(SSHOptions.SectionName)).
+                     ValidateOnStart();
+
+            Services.AddSingleton<CommandLineSessions>();
+            Services.AddSingleton<SSHCommandLineService>();
+            Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<SSHCommandLineService>());
+
+            // Under systemd: READY=1 once every hosted service has started - so
+            // only once the control endpoint listens - STOPPING=1 when the host
+            // begins to stop, and the console log in the journal's format, with
+            // its severity. Anywhere else - Windows, 'dotnet run', screen - this
+            // registers nothing: it only acts when the process is a systemd service
+            // or NOTIFY_SOCKET is set.
+            Services.AddSystemd();
 
             return Services;
 

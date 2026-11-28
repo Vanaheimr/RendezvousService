@@ -33,11 +33,13 @@ jobs:
     # debian:13 container on an Ubuntu runner, the same container Hermod's gate
     # uses.
     #
-    # Both legs earn their place here. Four of the tests start the service as a
+    # Both legs earn their place here. Six of the tests start the service as a
     # process of its own and one asks git about the tree it was built from, and
-    # paths, processes and sockets are each a platform's answer: a content root
-    # compared on a case-insensitive file system, a port taken by another
-    # process, a git that refuses a checkout owned by somebody else.
+    # paths, processes, signals and sockets are each a platform's answer: a
+    # content root compared on a case-insensitive file system, a port taken by
+    # another process, systemd's notification socket and SIGTERM on Linux only,
+    # a host key file that must be 0600 where there are modes, a git that
+    # refuses a checkout owned by somebody else.
     #
     # Measured before this workflow first ran, on 2026-11-05: 22 of 22 on
     # Windows 11 with .NET 10.0.403, and 22 of 22 on Debian 13.7 (WSL) with
@@ -181,3 +183,29 @@ jobs:
         with:
           name: test-results-${{ matrix.leg }}
           path: artifacts/*.trx
+
+  under-systemd:
+    # The shipped unit, deploy/rendezvous.service, under a real systemd. The
+    # tests above play systemd's notification socket themselves; what only
+    # systemd can say is whether the hardening of the unit leaves the service
+    # everything it needs, whether StateDirectory= keeps the SSH host key across
+    # a restart, and whether journald reads the severity of a line.
+    #
+    # On the runner itself and not in the debian:13 container: a container has
+    # no systemd as PID 1. ubuntu-latest has, and passwordless sudo. The script
+    # says what it checks; it runs on any Linux machine with systemd as well.
+    name: systemd (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Install, start, sign in over SSH, restart, stop, refuse
+        timeout-minutes: 10
+        run: bash .github/scripts/runs-under-systemd.sh

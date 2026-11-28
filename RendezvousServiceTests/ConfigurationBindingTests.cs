@@ -21,6 +21,8 @@ using Microsoft.Extensions.Configuration;
 
 using org.GraphDefined.Vanaheimr.Hermod;
 using org.GraphDefined.Vanaheimr.Hermod.Rendezvous;
+using org.GraphDefined.Vanaheimr.Hermod.SSH;
+using org.GraphDefined.Vanaheimr.Rendezvous.Service;
 
 #endregion
 
@@ -168,10 +170,53 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
             var options = new RendezvousOptions();
             configuration.GetSection(RendezvousOptions.SectionName).Bind(options);
 
+            var ssh     = new SSHOptions();
+            configuration.GetSection(SSHOptions.SectionName).Bind(ssh);
+
             Assert.Multiple(() => {
                 Assert.That(options.Validate(),  Is.Empty);
                 Assert.That(options.ControlPort, Is.EqualTo(IPPort.Parse(8500)), "The shipped appsettings.json must really be read.");
+                Assert.That(new SSHOptionsValidator().Validate(null, ssh).Succeeded, Is.True);
+                Assert.That(ssh.Port,            Is.EqualTo(IPPort.Parse(SSHOptions.DefaultPort)));
+                Assert.That(ssh.Address,         Is.EqualTo("127.0.0.1"),
+                            "The command line can close every rendezvous: it must not be reachable from elsewhere unless somebody says so.");
             });
+
+        }
+
+        [Test]
+        public void EverySSHProblemIsReportedAtOnce()
+        {
+
+            var result = new SSHOptionsValidator().Validate(null, new SSHOptions {
+                             Address             = "not-an-address",
+                             AuthorizedKeys      = [ SshPublicKey.FromHostKey(SshHostKey.GenerateEd25519(), "ok").ToAuthorizedKeyLine(), "no key at all" ],
+                             AuthorizedKeysFile  = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.authorized_keys")
+                         });
+
+            Assert.Multiple(() => {
+                Assert.That(result.Failed,   Is.True);
+                Assert.That(result.Failures?.ToArray(), Has.Length.EqualTo(3), String.Join(Environment.NewLine, result.Failures ?? []));
+                Assert.That(result.Failures, Has.Exactly(1).Contains("SSH:Address"));
+                Assert.That(result.Failures, Has.Exactly(1).Contains("SSH:AuthorizedKeys:1"),
+                            "The line that is wrong must be named, not the one before it.");
+                Assert.That(result.Failures, Has.Exactly(1).Contains("SSH:AuthorizedKeysFile"));
+            });
+
+        }
+
+        [Test]
+        public void SwitchedOffSSHIsNotValidated()
+        {
+
+            // Whatever is configured for it is not used, so it can not be wrong:
+            // a service must not refuse to start over a part that is switched off.
+            var result = new SSHOptionsValidator().Validate(null, new SSHOptions {
+                             Enabled  = false,
+                             Address  = "not-an-address"
+                         });
+
+            Assert.That(result.Succeeded, Is.True);
 
         }
 
