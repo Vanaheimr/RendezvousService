@@ -137,35 +137,63 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
 
         #endregion
 
-        #region (private) ReadUntil(Shell, Text)
+        #region (private) ShellReader
 
         /// <summary>
-        /// Read what the shell writes until it has written the given text, and
-        /// return all of it - or what came until it closed, or ten seconds passed.
+        /// Reads what a shell writes, up to one text after the other.
         /// </summary>
-        private static async Task<String> ReadUntil(SshClientShell  Shell,
-                                                    String          Text)
+        /// <param name="Shell">The shell to read from.</param>
+        private sealed class ShellReader(SshClientShell Shell)
         {
 
-            var received = new StringBuilder();
-            var buffer   = new Byte[4096];
+            private readonly Decoder  decoder  = Encoding.UTF8.GetDecoder();
+            private          String   unread   = "";
 
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-
-            try
+            /// <summary>
+            /// Read until the shell has written the given text, and return all of
+            /// it up to there. What arrived together with it is kept for the next
+            /// call: how much comes at once is up to the network.
+            /// </summary>
+            /// <param name="Text">The text to wait for.</param>
+            public async Task<String> ReadUntil(String Text)
             {
-                while (!received.ToString().Contains(Text, StringComparison.Ordinal))
-                {
-                    var read = await Shell.Output.ReadAsync(buffer, timeout.Token);
-                    if (read == 0)
-                        break;
-                    received.Append(Encoding.UTF8.GetString(buffer, 0, read));
-                }
-            }
-            catch (OperationCanceledException)
-            { }
 
-            return received.ToString();
+                var buffer = new Byte[4096];
+                var chars  = new Char[Encoding.UTF8.GetMaxCharCount(buffer.Length)];
+
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+                while (true)
+                {
+
+                    var found = unread.IndexOf(Text, StringComparison.Ordinal);
+
+                    if (found >= 0)
+                    {
+                        var upToText = unread[..(found + Text.Length)];
+                        unread = unread[upToText.Length..];
+                        return upToText;
+                    }
+
+                    var read = 0;
+
+                    try
+                    {
+                        read = await Shell.Output.ReadAsync(buffer, timeout.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        Assert.Fail($"The shell did not write '{Text}' within ten seconds, only: '{unread}'");
+                    }
+
+                    if (read == 0)
+                        Assert.Fail($"The shell closed before it wrote '{Text}', after: '{unread}'");
+
+                    unread += new String(chars, 0, decoder.GetChars(buffer, 0, read, chars, 0));
+
+                }
+
+            }
 
         }
 
@@ -183,18 +211,21 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
 
                 await using var client = await Connect(host);
                 await using var shell  = await client.OpenShell(Xterm);
+                var             reader = new ShellReader(shell);
 
-                var greeting = await ReadUntil(shell, RendezvousCLI.Prompt);
+                var greeting = await reader.ReadUntil(RendezvousCLI.Prompt);
 
                 await shell.WriteAsync("connect ? ? \"over ssh\"\r");
-                var opened   = await ReadUntil(shell, "Opened: ");
-                opened      += await ReadUntil(shell, RendezvousCLI.Prompt);
+                var opened   = await reader.ReadUntil("Opened: ");
+                opened      += await reader.ReadUntil(RendezvousCLI.Prompt);
 
                 await shell.WriteAsync("who\r");
-                var who      = await ReadUntil(shell, "(you)");
+                var who      = await reader.ReadUntil("(you)");
 
+                // The exit status is there a moment after the channel closed, or before.
                 await shell.WriteAsync("quit\r");
                 await shell.Closed.WaitAsync(TimeSpan.FromSeconds(10));
+                var exitStatus = await shell.ExitStatus.WaitAsync(TimeSpan.FromSeconds(10));
 
                 var manager  = host.Services.GetRequiredService<RendezvousManager>();
                 var control  = host.Services.GetServices<IHostedService>().OfType<ControlServerService>().Single();
@@ -206,7 +237,7 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
                                 "What is typed over SSH must do what it says.");
                     Assert.That(manager.Sessions.Single().Description, Is.EqualTo("over ssh"));
                     Assert.That(who,                         Does.Contain("achim from 127.0.0.1"));
-                    Assert.That(shell.ExitStatus.IsCompleted ? shell.ExitStatus.Result : null, Is.EqualTo(0));
+                    Assert.That(exitStatus,                  Is.EqualTo(0));
                     Assert.That(control.ControlServer.IsRunning, Is.True,
                                 "'quit' over SSH leaves the session, and the service keeps running.");
                     Assert.That(host.Services.GetRequiredService<CommandLineSessions>().All, Is.Empty,
@@ -254,12 +285,13 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
                 await using var client = await Connect(host);
                 await using var shell  = await client.OpenShell();
 
-                var said = await ReadUntil(shell, "wants a terminal");
+                var said = await new ShellReader(shell).ReadUntil("ssh -t");
                 await shell.Closed.WaitAsync(TimeSpan.FromSeconds(10));
+                var exitStatus = await shell.ExitStatus.WaitAsync(TimeSpan.FromSeconds(10));
 
                 Assert.Multiple(() => {
-                    Assert.That(said,               Does.Contain("ssh -t"));
-                    Assert.That(shell.ExitStatus.IsCompleted ? shell.ExitStatus.Result : null, Is.EqualTo(1));
+                    Assert.That(said,               Does.Contain("wants a terminal"));
+                    Assert.That(exitStatus,         Is.EqualTo(1));
                 });
 
             }
