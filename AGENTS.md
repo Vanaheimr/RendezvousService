@@ -98,7 +98,10 @@ dotnet test RendezvousServiceTests/RendezvousServiceTests.csproj --configuration
 - The URLs in `.gitmodules` are relative, so a clone from a mirror fetches the
   submodules from that mirror. A pinned commit has to be on every mirror first.
 - Hermod and Styx reference other repositories by relative path. When one of
-  them needs a new sibling, it becomes a submodule beside them under `libs/`.
+  them needs a new sibling, it becomes a submodule beside them under `libs/`,
+  as MetrologicalCBOR.NET (for Styx) and TOTP.NET (for Hermod) did. Without it
+  the build fails on missing types, not on the missing project. Add it to
+  `BuildProvenance.BuiltFrom()` too; a test compares that with `.gitmodules`.
 - Red nightly and green CI means that a library changed underneath. That is a
   finding, not a flaky run.
 

@@ -30,8 +30,8 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
     /// <summary>
     /// Tests for the commits Directory.Build.props stamps into the assemblies.
     ///
-    /// The file is the same in this repository, in Hermod and in Styx, and each
-    /// copy imports the one above it. Whether that chain still gives every
+    /// This repository and every library under libs/ has one, and each imports
+    /// the one above it. Whether that chain still gives every
     /// assembly the commit of its own repository - and not the one of the
     /// repository it happens to be built in - is what is asked here.
     /// </summary>
@@ -103,16 +103,26 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
 
             var builtFrom = BuildProvenance.BuiltFrom();
 
-            var expected  = new[] {
-                                (Directory: root,                                  Provenance: builtFrom[0]),
-                                (Directory: Path.Combine(root, "libs", "Hermod"),  Provenance: builtFrom[1]),
-                                (Directory: Path.Combine(root, "libs", "Styx"),    Provenance: builtFrom[2])
-                            };
+            // Asked of .gitmodules rather than listed here: a library that joins the
+            // others under libs/ has to appear in what the service says it was built from.
+            var (submodules, submodulesError) = Git(root, "config", "--file", ".gitmodules", "--get-regexp", @"^submodule\..*\.path$");
+
+            Assert.That(submodules, Is.Not.Null, submodulesError);
+
+            var directories = submodules!.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).
+                                          Select (line => Path.Combine(root, line[(line.IndexOf(' ') + 1)..])).
+                                          Prepend(root).
+                                          ToArray();
+
+            Assert.That(builtFrom.Select(library => library.Repository),
+                        Is.EquivalentTo(directories.Select(directory => Path.GetFileName(directory))));
 
             Assert.Multiple(() => {
 
-                foreach (var (directory, provenance) in expected)
+                foreach (var directory in directories)
                 {
+
+                    var provenance = builtFrom.Single(library => library.Repository == Path.GetFileName(directory));
 
                     var (toplevel, toplevelError) = Git(directory, "rev-parse", "--show-toplevel");
                     var (head,     headError)     = Git(directory, "rev-parse", "HEAD");

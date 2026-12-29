@@ -21,6 +21,8 @@ using System.Reflection;
 
 using org.GraphDefined.Vanaheimr.Hermod.Rendezvous;
 using org.GraphDefined.Vanaheimr.Illias;
+using org.GraphDefined.Vanaheimr.MetrologicalCBOR;
+using org.GraphDefined.Vanaheimr.TOTP;
 
 #endregion
 
@@ -64,15 +66,18 @@ namespace org.GraphDefined.Vanaheimr.Rendezvous.Service
         #region (static) BuiltFrom()
 
         /// <summary>
-        /// The service and the two libraries beneath it, each stamped by the
-        /// build from a repository of its own.
+        /// The service and every library beneath it that is built from source,
+        /// each stamped by the build from a repository of its own: one for
+        /// each submodule under libs/.
         /// </summary>
         public static IReadOnlyList<BuildProvenance> BuiltFrom()
 
             => [
                    Of(typeof(BuildProvenance).  Assembly),
                    Of(typeof(RendezvousManager).Assembly),
-                   Of(typeof(I18NString).       Assembly)
+                   Of(typeof(I18NString).       Assembly),
+                   Of(typeof(CBORMap).          Assembly),
+                   Of(typeof(TOTPGenerator).    Assembly)
                ];
 
         #endregion

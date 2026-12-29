@@ -109,17 +109,18 @@ jobs:
         if: runner.os == 'Windows'
         run: git config --system core.longpaths true
 
-      # One checkout, which is the whole build: libs/ pins Hermod and Styx, and
-      # the gate therefore tests the set a fresh `git clone --recurse-submodules`
-      # produces.
+      # One checkout, which is the whole build: libs/ pins Hermod and Styx and
+      # the two repositories they expect beside them, TOTP.NET and
+      # MetrologicalCBOR.NET. The gate therefore tests the set a fresh
+      # `git clone --recurse-submodules` produces.
       #
       # The URLs in .gitmodules are relative (../Hermod.git), so they resolve
       # against wherever this repository came from: https://github.com/... here,
       # with no deploy key and no URL rewriting, and git1 or git2 for a clone
       # from one of those.
       #
-      # `true` rather than `recursive`: neither submodule carries submodules of
-      # its own, and `true` cannot quietly grow a second copy of anything if one
+      # `true` rather than `recursive`: no submodule carries submodules of its
+      # own, and `true` cannot quietly grow a second copy of anything if one
       # is added below.
       #
       # What a pinned build does not notice is a breaking change upstream.
@@ -134,12 +135,12 @@ jobs:
           dotnet-version: '11.0.x'
 
       # The test project is the root of everything: building it builds the
-      # service, and under that Hermod and Styx.
+      # service, and under that the libraries.
       - name: Build
         run: dotnet build RendezvousServiceTests/RendezvousServiceTests.csproj --configuration Release
 
       # The tests of the application, and only those. The rendezvous library
-      # lives in Hermod, and its 189 tests run in Hermod's own gate and nightly,
+      # lives in Hermod, and its 190 tests run in Hermod's own gate and nightly,
       # on the same two platforms; building HermodTests here once more would
       # cost minutes per leg to learn the same thing again.
       - name: Test

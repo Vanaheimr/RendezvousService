@@ -4,3 +4,9 @@
 [submodule "libs/Hermod"]
 	path = libs/Hermod
 	url = ../Hermod.git
+[submodule "libs/MetrologicalCBOR.NET"]
+	path = libs/MetrologicalCBOR.NET
+	url = ../MetrologicalCBOR.NET.git
+[submodule "libs/TOTP.NET"]
+	path = libs/TOTP.NET
+	url = ../TOTP.NET.git

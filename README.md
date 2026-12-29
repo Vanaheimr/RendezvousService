@@ -8,7 +8,7 @@ against. **CI** gates every push on the revisions `libs/` pins - what a fresh
 `git clone --recurse-submodules` produces - on Windows and Debian 13: **44 of
 44, nothing skipped**, on both - and runs the shipped systemd unit under a real
 systemd. **Nightly** runs the same tests on the same two
-platforms with Hermod and Styx moved to master, because a push to either does
+platforms with every library moved to master, because a push to one of them does
 not touch this repository and the pins keep the gate green through any amount
 of movement underneath. Red there and green here means a library changed in a
 way this service can see. Both count a skipped test as a failure.
@@ -484,7 +484,10 @@ It is off by default, and two things are worth knowing before turning it on:
 
 ## Running
 
-Hermod and Styx are submodules under `libs/`, so clone with them:
+Hermod and Styx are submodules under `libs/`, and beside them the two
+repositories they in turn expect there: TOTP.NET (for Hermod) and
+MetrologicalCBOR.NET (for Styx, and for the CBOR of the control protocol). So
+clone with them:
 
 ```bash
 git clone --recurse-submodules https://github.com/Vanaheimr/RendezvousService.git
@@ -516,13 +519,14 @@ with the commit `Directory.Build.props` stamped into its assembly at build time,
 and `-dirty` when its working tree had changes:
 
 ```
-Built from RendezvousService 050bacc…, Hermod 44a69ed…, Styx 7642de3….
+Built from RendezvousService 050bacc…, Hermod 44a69ed…, Styx 7642de3…, MetrologicalCBOR.NET 9ba4418…, TOTP.NET e22aef5….
 ```
 
 That is the tree the code was compiled from, not whatever is checked out when the
 service starts, so it is the line to quote in a bug report. The same
-`Directory.Build.props` is in Hermod and Styx, byte for byte, and each copy
-imports the one above it.
+`Directory.Build.props` is in Hermod, Styx and MetrologicalCBOR.NET, byte for
+byte; TOTP.NET has the same target with fewer comments. Each imports the one
+above it.
 
 The control endpoint speaks signed CBOR, so it can not be driven from a shell -
 programs open rendezvous with `RendezvousControlClient` (see [The control
@@ -749,7 +753,7 @@ dotnet test libs/Hermod/HermodTests/HermodTests.csproj --filter "FullyQualifiedN
 dotnet test RendezvousServiceTests/RendezvousServiceTests.csproj
 ```
 
-189 NUnit tests for the library, 44 for the application: the hosted service, the
+190 NUnit tests for the library, 44 for the application: the hosted service, the
 options validators, the configuration binding, the command line switches, the
 host composed by `AddRendezvousService` - started, stopped, refusing an invalid
 configuration, and handing the configuration on to the `RendezvousManager` -
