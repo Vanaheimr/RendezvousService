@@ -337,6 +337,38 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
         }
 
         [Test]
+        public async Task TheSSHPortIsNeverUsedForARendezvous()
+        {
+
+            using var host = await StartHost();
+
+            try
+            {
+
+                var sshPort = host.Services.GetRequiredService<SSHCommandLineService>().LocalEndPoint!.Value.Port;
+                var manager = host.Services.GetRequiredService<RendezvousManager>();
+
+                var opened = manager.TryConnectPorts(
+                                 new ConnectPortsCommand([PortSpecification.Fixed(sshPort), PortSpecification.Random]),
+                                 out _,
+                                 out var response
+                             );
+
+                Assert.Multiple(() => {
+                    Assert.That(opened,        Is.False);
+                    Assert.That(response.Code, Is.EqualTo(ResponseCode.PortNotAllowed),
+                                "The SSH port lies inside the default data port range and must be reserved against rendezvous.");
+                });
+
+            }
+            finally
+            {
+                await host.StopAsync();
+            }
+
+        }
+
+        [Test]
         public async Task SwitchedOffNothingListens()
         {
 

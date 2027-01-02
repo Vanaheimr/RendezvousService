@@ -22,9 +22,9 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-# The service says READY=1 once its control endpoint listens, so a unit ordered
-# after this one - and 'systemctl start' itself - waits for that, not merely
-# for the process to exist.
+# The service says READY=1 once its control endpoint and SSH server listen, so a
+# unit ordered after this one - and 'systemctl start' itself - waits for that,
+# not merely for the process to exist.
 Type=notify
 ExecStart=/opt/rendezvous/org.GraphDefined.Vanaheimr.RendezvousService
 

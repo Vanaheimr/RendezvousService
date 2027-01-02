@@ -1,12 +1,12 @@
 # Vanaheimr RendezvousService
 
-[![CI](https://github.com/Vanaheimr/RendezvousService/actions/workflows/ci.yml/badge.svg)](https://github.com/Vanaheimr/RendezvousService/actions/workflows/ci.yml)
-[![Nightly](https://github.com/Vanaheimr/RendezvousService/actions/workflows/nightly.yml/badge.svg)](https://github.com/Vanaheimr/RendezvousService/actions/workflows/nightly.yml)
+[![CI](https://github.com/Vanaheimr/RendezvousService/actions/workflows/ci.yml/badge.svg?branch=master&event=push)](https://github.com/Vanaheimr/RendezvousService/actions/workflows/ci.yml?query=branch%3Amaster+event%3Apush)
+[![Nightly](https://github.com/Vanaheimr/RendezvousService/actions/workflows/nightly.yml/badge.svg?branch=master&event=schedule)](https://github.com/Vanaheimr/RendezvousService/actions/workflows/nightly.yml?query=branch%3Amaster+event%3Aschedule)
 
 Two badges, and the difference between them is which libraries they build
 against. **CI** gates every push on the revisions `libs/` pins - what a fresh
-`git clone --recurse-submodules` produces - on Windows and Debian 13: **44 of
-44, nothing skipped**, on both - and runs the shipped systemd unit under a real
+`git clone --recurse-submodules` produces - on Windows and Debian 13: **46 of
+46, nothing skipped**, on both - and runs the shipped systemd unit under a real
 systemd. **Nightly** runs the same tests on the same two
 platforms with every library moved to master, because a push to one of them does
 not touch this repository and the pins keep the gate green through any amount
@@ -321,7 +321,7 @@ manager.TryConnectPorts(command, new ControlAuthorization(theVerifiedKeys),    o
 ```
 
 The library speaks Hermod's own network types throughout: `IPPort` for TCP ports,
-`IIPAddress` for addresses and `IPSocket` for the local and remote ends of a
+`IPAddress` for addresses and `IPSocket` for the local and remote ends of a
 connection. `IPPort` carries a `TypeConverter`, so it binds from `appsettings.json`
 like any primitive.
 
@@ -653,8 +653,9 @@ restart, no journal and no sandbox.
 |---|---|---|
 | `ControlAddress` | `127.0.0.1` | Interface of the control endpoint |
 | `ControlPort` | `8500` | TCP port of the control endpoint, `0` picks a free port |
-| `DataAddress` | `0.0.0.0` | Interface of the rendezvous listeners |
+| `DataAddress` | `0.0.0.0` | Interface of the rendezvous listeners (`::` listens dual-stack for IPv6 and IPv4) |
 | `MinDataPort` / `MaxDataPort` | `1024` / `65535` | Allowed TCP ports for a rendezvous |
+| `ExcludedDataPorts` | empty | Additional TCP ports never handed out to a rendezvous (control and SSH ports are reserved automatically) |
 | `RendezvousTimeout` | `00:05:00` | Maximum time until all clients arrived |
 | `IdleTimeout` | `00:10:00` | Maximum time without relayed payload |
 | `MaintenanceInterval` | `00:00:15` | How often timed out rendezvous are looked for |
@@ -720,7 +721,7 @@ RendezvousService/                 the application, namespace ...Rendezvous.Serv
                                    (the log and the prompt on one screen), CommandLineSessions
     Commands/                      sessions, connect, disconnect, keys, who, status
   StateDirectory.cs                where the host key and the histories are kept
-  BuildProvenance.cs               the commits stamped into the three assemblies
+  BuildProvenance.cs               the commits stamped into the five assemblies
   Program.cs                       the generic host, built from the ones above
 
 RendezvousServiceTests/            tests for the application, none for the library
@@ -753,7 +754,7 @@ dotnet test libs/Hermod/HermodTests/HermodTests.csproj --filter "FullyQualifiedN
 dotnet test RendezvousServiceTests/RendezvousServiceTests.csproj
 ```
 
-190 NUnit tests for the library, 44 for the application: the hosted service, the
+200 NUnit tests for the library, 46 for the application: the hosted service, the
 options validators, the configuration binding, the command line switches, the
 host composed by `AddRendezvousService` - started, stopped, refusing an invalid
 configuration, and handing the configuration on to the `RendezvousManager` -

@@ -69,6 +69,8 @@ namespace org.GraphDefined.Vanaheimr.Rendezvous.Service
         private readonly ILogger               logger;
 
         private          SshServer?            server;
+        private          IPPort?               reservedPort;
+        private readonly Lock                  reservedPortLock = new();
 
         #endregion
 
@@ -123,6 +125,11 @@ namespace org.GraphDefined.Vanaheimr.Rendezvous.Service
             this.timeProvider          = TimeProvider;
             this.logger                = LoggerFactory.CreateLogger<SSHCommandLineService>();
 
+            // Reserve a fixed SSH port before the control endpoint starts, so no
+            // rendezvous can claim it in the window before StartAsync binds it.
+            if (this.sshOptions.Enabled && !this.sshOptions.Port.IsZero)
+                ReservePort(this.sshOptions.Port);
+
         }
 
         #endregion
@@ -170,6 +177,9 @@ namespace org.GraphDefined.Vanaheimr.Rendezvous.Service
 
             server = newServer;
 
+            if (server.LocalEndPoint is IPSocket local)
+                ReservePort(local.Port);
+
             var fingerprint = $"{hostKey.AlgorithmNames[0]} {SshFingerprint.Sha256(hostKey.PublicKeyBlob)}";
 
             if (authorizedKeys.Count == 0)
@@ -199,6 +209,8 @@ namespace org.GraphDefined.Vanaheimr.Rendezvous.Service
 
             if (stopping is not null)
                 await stopping.DisposeAsync().AsTask().WaitAsync(CancellationToken);
+
+            ReleaseReservedPort();
 
         }
 
@@ -411,7 +423,45 @@ namespace org.GraphDefined.Vanaheimr.Rendezvous.Service
             if (stopping is not null)
                 await stopping.DisposeAsync();
 
+            ReleaseReservedPort();
+
         }
+
+        #region (private) ReservePort(Port) / ReleaseReservedPort()
+
+        private void ReservePort(IPPort Port)
+        {
+
+            lock (reservedPortLock)
+            {
+
+                if (reservedPort is not null)
+                    return;
+
+                manager.ReserveDataPort(Port);
+                reservedPort = Port;
+
+            }
+
+        }
+
+        private void ReleaseReservedPort()
+        {
+
+            lock (reservedPortLock)
+            {
+
+                if (reservedPort is not IPPort port)
+                    return;
+
+                reservedPort = null;
+                manager.ReleaseDataPort(port);
+
+            }
+
+        }
+
+        #endregion
 
         #endregion
 

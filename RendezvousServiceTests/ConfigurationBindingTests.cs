@@ -78,6 +78,22 @@ namespace org.GraphDefined.Vanaheimr.RendezvousService.Tests
         }
 
         [Test]
+        public void ExcludedDataPortsAreBoundFromConfiguration()
+        {
+
+            var options = Bind(("Rendezvous:ExcludedDataPorts:0", "28500"),
+                               ("Rendezvous:ExcludedDataPorts:1", "29000"));
+
+            Assert.Multiple(() => {
+                Assert.That(options.Validate(),                             Is.Empty);
+                Assert.That(options.ExcludedDataPorts,                      Is.EqualTo(new[] { IPPort.Parse(28500), IPPort.Parse(29000) }));
+                Assert.That(options.IsAllowedDataPort(IPPort.Parse(28500)), Is.False);
+                Assert.That(options.IsAllowedDataPort(IPPort.Parse(29000)), Is.False);
+            });
+
+        }
+
+        [Test]
         public void EverythingElseIsBoundAsWell()
         {
 

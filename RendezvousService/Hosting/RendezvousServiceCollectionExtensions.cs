@@ -89,8 +89,8 @@ namespace org.GraphDefined.Vanaheimr.Rendezvous.Service
             Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<SSHCommandLineService>());
 
             // Under systemd: READY=1 once every hosted service has started - so
-            // only once the control endpoint listens - STOPPING=1 when the host
-            // begins to stop, and the console log in the journal's format, with
+            // only once the control endpoint and the SSH server listen - STOPPING=1
+            // when the host begins to stop, and the console log in the journal's format, with
             // its severity. Anywhere else - Windows, 'dotnet run', screen - this
             // registers nothing: it only acts when the process is a systemd service
             // or NOTIFY_SOCKET is set.
